@@ -22,6 +22,8 @@ class Database:
         """Закриття підключення"""
         if self.conn:
             self.conn.close()
+            self.conn = None
+            self.cursor = None
             
     def create_tables(self):
         """Створення всіх таблиць"""
@@ -47,7 +49,7 @@ class Database:
         self.cursor.execute('''
             CREATE TABLE IF NOT EXISTS work_categories (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
+                name TEXT NOT NULL UNIQUE,
                 description TEXT,
                 is_active BOOLEAN DEFAULT TRUE,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -73,6 +75,20 @@ class Database:
             )
         ''')
         
+        # Таблиця нотаток
+        self.cursor.execute('''
+            CREATE TABLE IF NOT EXISTS notes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                work_log_id INTEGER,
+                text TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                FOREIGN KEY (work_log_id) REFERENCES work_logs(id) ON DELETE CASCADE
+            )
+        ''')
+        
         # Таблиця медіафайлів
         self.cursor.execute('''
             CREATE TABLE IF NOT EXISTS media_files (
@@ -86,20 +102,6 @@ class Database:
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (work_log_id) REFERENCES work_logs(id) ON DELETE CASCADE,
                 FOREIGN KEY (note_id) REFERENCES notes(id) ON DELETE CASCADE
-            )
-        ''')
-        
-        # Таблиця нотаток
-        self.cursor.execute('''
-            CREATE TABLE IF NOT EXISTS notes (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL,
-                work_log_id INTEGER,
-                text TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP,
-                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-                FOREIGN KEY (work_log_id) REFERENCES work_logs(id) ON DELETE CASCADE
             )
         ''')
         
@@ -126,10 +128,48 @@ class Database:
         ]
         
         for name, description in categories:
+            # Перевіряємо, чи існує категорія
             self.cursor.execute(
-                "INSERT OR IGNORE INTO work_categories (name, description) VALUES (?, ?)",
-                (name, description)
+                "SELECT id FROM work_categories WHERE name = ?", 
+                (name,)
             )
+            existing = self.cursor.fetchone()
+            
+            # Якщо категорії немає - додаємо
+            if not existing:
+                self.cursor.execute(
+                    "INSERT INTO work_categories (name, description) VALUES (?, ?)",
+                    (name, description)
+                )
+    
+    # Метод для очищення дублікатів категорій
+    def clean_duplicate_categories(self):
+        """Видалення дублікатів категорій"""
+        self.connect()
+        try:
+            # Знаходимо дублікати
+            self.cursor.execute('''
+                SELECT name, COUNT(*) as count, MIN(id) as keep_id
+                FROM work_categories
+                GROUP BY name
+                HAVING COUNT(*) > 1
+            ''')
+            duplicates = self.cursor.fetchall()
+            
+            for dup in duplicates:
+                # Видаляємо всі записи крім одного
+                self.cursor.execute('''
+                    DELETE FROM work_categories 
+                    WHERE name = ? AND id != ?
+                ''', (dup['name'], dup['keep_id']))
+                print(f"🗑️ Видалено дублікати категорії '{dup['name']}'")
+            
+            self.conn.commit()
+            print("✅ Очищення дублікатів завершено")
+        except Exception as e:
+            print(f"Помилка при очищенні дублікатів: {e}")
+        finally:
+            self.close()
     
     # Методи для роботи з користувачами
     def add_user(self, telegram_id, username=None, full_name=None):
@@ -141,28 +181,33 @@ class Database:
                 VALUES (?, ?, ?)
             ''', (telegram_id, username, full_name))
             self.conn.commit()
-            return self.get_user_id(telegram_id)
+            
+            # Отримуємо ID користувача
+            self.cursor.execute(
+                "SELECT id FROM users WHERE telegram_id = ?", 
+                (telegram_id,)
+            )
+            result = self.cursor.fetchone()
+            return result['id'] if result else None
         except Exception as e:
             print(f"Помилка при додаванні користувача: {e}")
             return None
         finally:
             self.close()
     
-    def get_user_id(self, telegram_id):
-        """Отримання ID користувача за telegram_id"""
-        self.cursor.execute(
-            "SELECT id FROM users WHERE telegram_id = ?", 
-            (telegram_id,)
-        )
-        result = self.cursor.fetchone()
-        return result['id'] if result else None
-    
     def get_user(self, telegram_id):
         """Отримання інформації про користувача"""
-        self.cursor.execute('''
-            SELECT * FROM users WHERE telegram_id = ?
-        ''', (telegram_id,))
-        return self.cursor.fetchone()
+        self.connect()
+        try:
+            self.cursor.execute('''
+                SELECT * FROM users WHERE telegram_id = ?
+            ''', (telegram_id,))
+            return self.cursor.fetchone()
+        except Exception as e:
+            print(f"Помилка при отриманні користувача: {e}")
+            return None
+        finally:
+            self.close()
     
     def update_user_profile(self, telegram_id, full_name=None, phone=None, 
                            email=None, position=None):
@@ -201,16 +246,34 @@ class Database:
     # Методи для категорій
     def get_categories(self):
         """Отримання всіх активних категорій"""
-        self.cursor.execute('''
-            SELECT * FROM work_categories WHERE is_active = TRUE
-            ORDER BY name
-        ''')
-        return self.cursor.fetchall()
+        self.connect()
+        try:
+            self.cursor.execute('''
+                SELECT * FROM work_categories WHERE is_active = TRUE
+                ORDER BY name
+            ''')
+            return self.cursor.fetchall()
+        except Exception as e:
+            print(f"Помилка при отриманні категорій: {e}")
+            return []
+        finally:
+            self.close()
     
     def add_category(self, name, description=None):
         """Додавання нової категорії"""
         self.connect()
         try:
+            # Перевіряємо, чи існує категорія
+            self.cursor.execute(
+                "SELECT id FROM work_categories WHERE name = ?", 
+                (name,)
+            )
+            existing = self.cursor.fetchone()
+            
+            if existing:
+                print(f"⚠️ Категорія '{name}' вже існує")
+                return False
+            
             self.cursor.execute('''
                 INSERT INTO work_categories (name, description)
                 VALUES (?, ?)
@@ -242,6 +305,11 @@ class Database:
 # Тестування
 if __name__ == "__main__":
     db = Database()
+    
+    # Очищаємо дублікати перед створенням
+    db.clean_duplicate_categories()
+    
+    # Створюємо таблиці
     db.create_tables()
     
     # Перевірка створених таблиць
@@ -251,11 +319,10 @@ if __name__ == "__main__":
     print("\n📋 Створені таблиці:")
     for table in tables:
         print(f"  - {table['name']}")
+    db.close()
     
     # Перевірка категорій
     categories = db.get_categories()
     print(f"\n📂 Категорії робіт ({len(categories)}):")
     for cat in categories:
         print(f"  - {cat['name']}: {cat['description']}")
-    
-    db.close()
