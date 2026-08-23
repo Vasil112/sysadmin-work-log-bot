@@ -5,12 +5,17 @@ from datetime import datetime
 class Database:
     def __init__(self, db_path="data/database.db"):
         """Ініціалізація підключення до БД"""
-        # Створюємо папку data, якщо її немає
         os.makedirs(os.path.dirname(db_path), exist_ok=True)
         
         self.db_path = db_path
         self.conn = None
         self.cursor = None
+        
+        # Створюємо папки для медіа
+        self.photos_dir = "photos"
+        self.media_dir = "media"
+        os.makedirs(self.photos_dir, exist_ok=True)
+        os.makedirs(self.media_dir, exist_ok=True)
         
     def connect(self):
         """Підключення до бази даних"""
@@ -65,7 +70,7 @@ class Database:
                 title TEXT NOT NULL,
                 description TEXT,
                 rating INTEGER DEFAULT 0,
-                time_spent INTEGER DEFAULT 0,
+                time_spent REAL DEFAULT 0,
                 distance_km REAL DEFAULT 0,
                 work_date DATE,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -128,48 +133,17 @@ class Database:
         ]
         
         for name, description in categories:
-            # Перевіряємо, чи існує категорія
             self.cursor.execute(
                 "SELECT id FROM work_categories WHERE name = ?", 
                 (name,)
             )
             existing = self.cursor.fetchone()
             
-            # Якщо категорії немає - додаємо
             if not existing:
                 self.cursor.execute(
                     "INSERT INTO work_categories (name, description) VALUES (?, ?)",
                     (name, description)
                 )
-    
-    # Метод для очищення дублікатів категорій
-    def clean_duplicate_categories(self):
-        """Видалення дублікатів категорій"""
-        self.connect()
-        try:
-            # Знаходимо дублікати
-            self.cursor.execute('''
-                SELECT name, COUNT(*) as count, MIN(id) as keep_id
-                FROM work_categories
-                GROUP BY name
-                HAVING COUNT(*) > 1
-            ''')
-            duplicates = self.cursor.fetchall()
-            
-            for dup in duplicates:
-                # Видаляємо всі записи крім одного
-                self.cursor.execute('''
-                    DELETE FROM work_categories 
-                    WHERE name = ? AND id != ?
-                ''', (dup['name'], dup['keep_id']))
-                print(f"🗑️ Видалено дублікати категорії '{dup['name']}'")
-            
-            self.conn.commit()
-            print("✅ Очищення дублікатів завершено")
-        except Exception as e:
-            print(f"Помилка при очищенні дублікатів: {e}")
-        finally:
-            self.close()
     
     # Методи для роботи з користувачами
     def add_user(self, telegram_id, username=None, full_name=None):
@@ -182,7 +156,6 @@ class Database:
             ''', (telegram_id, username, full_name))
             self.conn.commit()
             
-            # Отримуємо ID користувача
             self.cursor.execute(
                 "SELECT id FROM users WHERE telegram_id = ?", 
                 (telegram_id,)
@@ -202,6 +175,20 @@ class Database:
             self.cursor.execute('''
                 SELECT * FROM users WHERE telegram_id = ?
             ''', (telegram_id,))
+            return self.cursor.fetchone()
+        except Exception as e:
+            print(f"Помилка при отриманні користувача: {e}")
+            return None
+        finally:
+            self.close()
+    
+    def get_user_by_id(self, user_id):
+        """Отримання користувача за ID"""
+        self.connect()
+        try:
+            self.cursor.execute('''
+                SELECT * FROM users WHERE id = ?
+            ''', (user_id,))
             return self.cursor.fetchone()
         except Exception as e:
             print(f"Помилка при отриманні користувача: {e}")
@@ -259,11 +246,24 @@ class Database:
         finally:
             self.close()
     
+    def get_category_by_id(self, category_id):
+        """Отримання категорії за ID"""
+        self.connect()
+        try:
+            self.cursor.execute('''
+                SELECT * FROM work_categories WHERE id = ?
+            ''', (category_id,))
+            return self.cursor.fetchone()
+        except Exception as e:
+            print(f"Помилка при отриманні категорії: {e}")
+            return None
+        finally:
+            self.close()
+    
     def add_category(self, name, description=None):
         """Додавання нової категорії"""
         self.connect()
         try:
-            # Перевіряємо, чи існує категорія
             self.cursor.execute(
                 "SELECT id FROM work_categories WHERE name = ?", 
                 (name,)
@@ -301,28 +301,134 @@ class Database:
             return False
         finally:
             self.close()
-
-# Тестування
-if __name__ == "__main__":
-    db = Database()
     
-    # Очищаємо дублікати перед створенням
-    db.clean_duplicate_categories()
+    # Методи для роботи з записами робіт
+    def add_work_log(self, user_id, category_id, title, description, 
+                    time_spent, distance_km, work_date=None):
+        """Додавання запису про виконану роботу"""
+        self.connect()
+        try:
+            if work_date is None:
+                work_date = datetime.now().strftime('%Y-%m-%d')
+            
+            self.cursor.execute('''
+                INSERT INTO work_logs (
+                    user_id, category_id, title, description, 
+                    time_spent, distance_km, work_date
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            ''', (user_id, category_id, title, description, 
+                  time_spent, distance_km, work_date))
+            
+            self.conn.commit()
+            
+            work_log_id = self.cursor.lastrowid
+            return work_log_id
+        except Exception as e:
+            print(f"Помилка при додаванні запису роботи: {e}")
+            return None
+        finally:
+            self.close()
     
-    # Створюємо таблиці
-    db.create_tables()
+    def add_media_file(self, work_log_id, file_type, file_id, file_path=None, caption=None, note_id=None):
+        """Додавання медіафайлу до запису роботи або нотатки"""
+        self.connect()
+        try:
+            self.cursor.execute('''
+                INSERT INTO media_files (work_log_id, note_id, file_type, file_id, file_path, caption)
+                VALUES (?, ?, ?, ?, ?, ?)
+            ''', (work_log_id, note_id, file_type, file_id, file_path, caption))
+            
+            self.conn.commit()
+            return True
+        except Exception as e:
+            print(f"Помилка при додаванні медіафайлу: {e}")
+            return False
+        finally:
+            self.close()
     
-    # Перевірка створених таблиць
-    db.connect()
-    db.cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
-    tables = db.cursor.fetchall()
-    print("\n📋 Створені таблиці:")
-    for table in tables:
-        print(f"  - {table['name']}")
-    db.close()
+    def get_user_works(self, user_id, limit=10):
+        """Отримання останніх робіт користувача"""
+        self.connect()
+        try:
+            self.cursor.execute('''
+                SELECT wl.*, wc.name as category_name
+                FROM work_logs wl
+                LEFT JOIN work_categories wc ON wl.category_id = wc.id
+                WHERE wl.user_id = ?
+                ORDER BY wl.created_at DESC
+                LIMIT ?
+            ''', (user_id, limit))
+            return self.cursor.fetchall()
+        except Exception as e:
+            print(f"Помилка при отриманні робіт: {e}")
+            return []
+        finally:
+            self.close()
     
-    # Перевірка категорій
-    categories = db.get_categories()
-    print(f"\n📂 Категорії робіт ({len(categories)}):")
-    for cat in categories:
-        print(f"  - {cat['name']}: {cat['description']}")
+    def get_work_media(self, work_log_id):
+        """Отримання медіафайлів запису роботи"""
+        self.connect()
+        try:
+            self.cursor.execute('''
+                SELECT * FROM media_files WHERE work_log_id = ?
+            ''', (work_log_id,))
+            return self.cursor.fetchall()
+        except Exception as e:
+            print(f"Помилка при отриманні медіафайлів: {e}")
+            return []
+        finally:
+            self.close()
+    
+    # Методи для роботи з нотатками
+    def add_note(self, user_id, text, work_log_id=None):
+        """Додавання нотатки"""
+        self.connect()
+        try:
+            self.cursor.execute('''
+                INSERT INTO notes (user_id, work_log_id, text)
+                VALUES (?, ?, ?)
+            ''', (user_id, work_log_id, text))
+            
+            self.conn.commit()
+            
+            note_id = self.cursor.lastrowid
+            return note_id
+        except Exception as e:
+            print(f"Помилка при додаванні нотатки: {e}")
+            return None
+        finally:
+            self.close()
+    
+    def get_user_notes(self, user_id, limit=20):
+        """Отримання нотаток користувача"""
+        self.connect()
+        try:
+            self.cursor.execute('''
+                SELECT n.*, wl.title as work_title
+                FROM notes n
+                LEFT JOIN work_logs wl ON n.work_log_id = wl.id
+                WHERE n.user_id = ?
+                ORDER BY n.created_at DESC
+                LIMIT ?
+            ''', (user_id, limit))
+            return self.cursor.fetchall()
+        except Exception as e:
+            print(f"Помилка при отриманні нотаток: {e}")
+            return []
+        finally:
+            self.close()
+    
+    def get_note_media(self, note_id):
+        """Отримання медіафайлів нотатки"""
+        self.connect()
+        try:
+            self.cursor.execute('''
+                SELECT * FROM media_files WHERE note_id = ?
+            ''', (note_id,))
+            return self.cursor.fetchall()
+        except Exception as e:
+            print(f"Помилка при отриманні медіафайлів нотатки: {e}")
+            return []
+        finally:
+            self.close()

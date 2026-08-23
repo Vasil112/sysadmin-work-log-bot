@@ -1,1 +1,25 @@
+# Фото
+photos/
+*.jpg
+*.jpeg
+*.png
+
+# База даних
+data/
+*.db
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Віртуальне середовище
+venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+
+# Змінні середовища
 .env

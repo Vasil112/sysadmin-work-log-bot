@@ -6,16 +6,13 @@ def get_main_keyboard(user_role="user"):
     """Головна клавіатура залежно від ролі користувача"""
     builder = ReplyKeyboardBuilder()
     
-    # Основні кнопки
     builder.add(KeyboardButton(text="📝 Додати роботу"))
     builder.add(KeyboardButton(text="📋 Нотатки"))
     builder.add(KeyboardButton(text="👤 Акаунт"))
     
-    # Кнопка адміністрування тільки для адмінів
     if user_role == "admin":
         builder.add(KeyboardButton(text="⚙️ Адміністрування"))
     
-    # Розташування кнопок (2 в ряд)
     builder.adjust(2)
     
     return builder.as_markup(resize_keyboard=True)
@@ -47,6 +44,49 @@ def get_notes_keyboard():
     
     return builder.as_markup(resize_keyboard=True)
 
+# Клавіатура для роботи з нотаткою
+def get_note_actions_keyboard():
+    """Клавіатура дій з нотаткою"""
+    builder = ReplyKeyboardBuilder()
+    
+    builder.add(KeyboardButton(text="🔗 Прикріпити до роботи"))
+    builder.add(KeyboardButton(text="🎤 Додати голосове"))
+    builder.add(KeyboardButton(text="💾 Зберегти нотатку"))
+    builder.add(KeyboardButton(text="🔙 Назад"))
+    
+    builder.adjust(2)
+    
+    return builder.as_markup(resize_keyboard=True)
+
+# Клавіатура для вибору роботи (інлайн)
+def get_works_for_attach_keyboard(works):
+    """Клавіатура вибору роботи для прикріплення"""
+    builder = InlineKeyboardBuilder()
+    
+    for work in works:
+        builder.add(InlineKeyboardButton(
+            text=f"📌 {work['title'][:30]}",
+            callback_data=f"attach_work_{work['id']}"
+        ))
+    
+    builder.add(InlineKeyboardButton(
+        text="❌ Скасувати",
+        callback_data="cancel_attach"
+    ))
+    
+    builder.adjust(1)
+    
+    return builder.as_markup()
+
+# Клавіатура для пропуску фото
+def get_photo_skip_keyboard():
+    """Клавіатура з кнопкою пропуску фото"""
+    builder = ReplyKeyboardBuilder()
+    
+    builder.add(KeyboardButton(text="⏭️ Пропустити"))
+    
+    return builder.as_markup(resize_keyboard=True)
+
 # Інлайн клавіатура для вибору категорії роботи
 def get_categories_keyboard(categories):
     """Інлайн клавіатура з категоріями робіт"""
@@ -57,24 +97,6 @@ def get_categories_keyboard(categories):
             text=category['name'],
             callback_data=f"category_{category['id']}"
         ))
-    
-    builder.adjust(2)  # 2 кнопки в ряд
-    
-    return builder.as_markup()
-
-# Інлайн клавіатура для підтвердження
-def get_confirm_keyboard():
-    """Клавіатура підтвердження дії"""
-    builder = InlineKeyboardBuilder()
-    
-    builder.add(InlineKeyboardButton(
-        text="✅ Підтвердити",
-        callback_data="confirm"
-    ))
-    builder.add(InlineKeyboardButton(
-        text="❌ Скасувати",
-        callback_data="cancel"
-    ))
     
     builder.adjust(2)
     
