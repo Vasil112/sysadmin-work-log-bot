@@ -80,21 +80,7 @@ class Database:
             )
         ''')
         
-        # Таблиця нотаток
-        self.cursor.execute('''
-            CREATE TABLE IF NOT EXISTS notes (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL,
-                work_log_id INTEGER,
-                text TEXT,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP,
-                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-                FOREIGN KEY (work_log_id) REFERENCES work_logs(id) ON DELETE CASCADE
-            )
-        ''')
-        
-        # Таблиця медіафайлів
+        # Таблиця медіафайлів (без прив'язки до нотаток, але залишаємо поле note_id для сумісності)
         self.cursor.execute('''
             CREATE TABLE IF NOT EXISTS media_files (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -105,8 +91,7 @@ class Database:
                 file_id TEXT,
                 caption TEXT,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (work_log_id) REFERENCES work_logs(id) ON DELETE CASCADE,
-                FOREIGN KEY (note_id) REFERENCES notes(id) ON DELETE CASCADE
+                FOREIGN KEY (work_log_id) REFERENCES work_logs(id) ON DELETE CASCADE
             )
         ''')
         
@@ -330,14 +315,14 @@ class Database:
         finally:
             self.close()
     
-    def add_media_file(self, file_type, file_id, work_log_id=None, note_id=None, file_path=None, caption=None):
-        """Додавання медіафайлу до запису роботи або нотатки"""
+    def add_media_file(self, file_type, file_id, work_log_id=None, file_path=None, caption=None):
+        """Додавання медіафайлу до запису роботи (без підтримки нотаток)"""
         self.connect()
         try:
             self.cursor.execute('''
-                INSERT INTO media_files (work_log_id, note_id, file_type, file_id, file_path, caption)
-                VALUES (?, ?, ?, ?, ?, ?)
-            ''', (work_log_id, note_id, file_type, file_id, file_path, caption))
+                INSERT INTO media_files (work_log_id, file_type, file_id, file_path, caption)
+                VALUES (?, ?, ?, ?, ?)
+            ''', (work_log_id, file_type, file_id, file_path, caption))
             
             self.conn.commit()
             return True
@@ -376,59 +361,6 @@ class Database:
             return self.cursor.fetchall()
         except Exception as e:
             print(f"Помилка при отриманні медіафайлів: {e}")
-            return []
-        finally:
-            self.close()
-    
-    # Методи для роботи з нотатками
-    def add_note(self, user_id, text, work_log_id=None):
-        """Додавання нотатки"""
-        self.connect()
-        try:
-            self.cursor.execute('''
-                INSERT INTO notes (user_id, work_log_id, text)
-                VALUES (?, ?, ?)
-            ''', (user_id, work_log_id, text))
-            
-            self.conn.commit()
-            
-            note_id = self.cursor.lastrowid
-            return note_id
-        except Exception as e:
-            print(f"Помилка при додаванні нотатки: {e}")
-            return None
-        finally:
-            self.close()
-    
-    def get_user_notes(self, user_id, limit=20):
-        """Отримання нотаток користувача"""
-        self.connect()
-        try:
-            self.cursor.execute('''
-                SELECT n.*, wl.title as work_title
-                FROM notes n
-                LEFT JOIN work_logs wl ON n.work_log_id = wl.id
-                WHERE n.user_id = ?
-                ORDER BY n.created_at DESC
-                LIMIT ?
-            ''', (user_id, limit))
-            return self.cursor.fetchall()
-        except Exception as e:
-            print(f"Помилка при отриманні нотаток: {e}")
-            return []
-        finally:
-            self.close()
-    
-    def get_note_media(self, note_id):
-        """Отримання медіафайлів нотатки"""
-        self.connect()
-        try:
-            self.cursor.execute('''
-                SELECT * FROM media_files WHERE note_id = ?
-            ''', (note_id,))
-            return self.cursor.fetchall()
-        except Exception as e:
-            print(f"Помилка при отриманні медіафайлів нотатки: {e}")
             return []
         finally:
             self.close()
