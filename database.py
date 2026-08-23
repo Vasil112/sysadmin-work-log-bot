@@ -330,7 +330,7 @@ class Database:
         finally:
             self.close()
     
-    def add_media_file(self, work_log_id, file_type, file_id, file_path=None, caption=None, note_id=None):
+    def add_media_file(self, file_type, file_id, work_log_id=None, note_id=None, file_path=None, caption=None):
         """Додавання медіафайлу до запису роботи або нотатки"""
         self.connect()
         try:
@@ -346,7 +346,7 @@ class Database:
             return False
         finally:
             self.close()
-    
+
     def get_user_works(self, user_id, limit=10):
         """Отримання останніх робіт користувача"""
         self.connect()

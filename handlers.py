@@ -43,6 +43,7 @@ class Note(StatesGroup):
     waiting_for_action = State()
     waiting_for_voice = State()
     waiting_for_work_attach = State()
+    waiting_for_edit_text = State()
 
 # Перевірка ролі користувача
 def is_admin(user_id):
@@ -174,7 +175,7 @@ def register_handlers(dp):
             await message.answer("Немає доступних категорій. Зверніться до адміністратора.")
 
     # Обробник вибору категорії
-    @dp.callback_query(lambda c: c.data.startswith('category_'))
+    @dp.callback_query(WorkLog.waiting_for_category, lambda c: c.data.startswith('category_'))
     async def process_category_selection(callback: types.CallbackQuery, state: FSMContext):
         category_id = int(callback.data.split('_')[1])
         await state.update_data(category_id=category_id)
@@ -234,45 +235,7 @@ def register_handlers(dp):
     # Обробник пропуску фото
     @dp.message(WorkLog.waiting_for_photo, F.text == "⏭️ Пропустити")
     async def skip_photo(message: types.Message, state: FSMContext):
-        data = await state.get_data()
-        
-        user = db.get_user(message.from_user.id)
-        user_id = user['id'] if user else None
-        
-        category = db.get_category_by_id(data['category_id'])
-        category_name = category['name'] if category else "Невідома"
-        
-        work_log_id = db.add_work_log(
-            user_id=user_id,
-            category_id=data['category_id'],
-            title=data['title'],
-            description=data['description'],
-            time_spent=data['time_spent'],
-            distance_km=data['distance']
-        )
-        
-        user_role = "admin" if is_admin(message.from_user.id) else "user"
-        keyboard = get_main_keyboard(user_role)
-        
-        if work_log_id:
-            await message.answer(
-                f"✅ Роботу додано!\n\n"
-                f"📂 Категорія: {category_name}\n"
-                f"📝 Заголовок: {data['title']}\n"
-                f"📄 Опис: {data['description']}\n"
-                f"⏱️ Час: {data['time_spent']} год.\n"
-                f"🚗 Кілометраж: {data['distance']} км\n"
-                f"📸 Фото: не додано\n\n"
-                f"Оберіть наступну дію:",
-                reply_markup=keyboard
-            )
-        else:
-            await message.answer(
-                "❌ Помилка при збереженні. Спробуйте ще раз.",
-                reply_markup=keyboard
-            )
-        
-        await state.clear()
+        await save_work_without_photo(message, state)
 
     # Обробник отримання фото
     @dp.message(WorkLog.waiting_for_photo, F.photo)
@@ -329,9 +292,51 @@ def register_handlers(dp):
         
         await state.clear()
 
+    async def save_work_without_photo(message: types.Message, state: FSMContext):
+        data = await state.get_data()
+        
+        user = db.get_user(message.from_user.id)
+        user_id = user['id'] if user else None
+        
+        category = db.get_category_by_id(data['category_id'])
+        category_name = category['name'] if category else "Невідома"
+        
+        work_log_id = db.add_work_log(
+            user_id=user_id,
+            category_id=data['category_id'],
+            title=data['title'],
+            description=data['description'],
+            time_spent=data['time_spent'],
+            distance_km=data['distance']
+        )
+        
+        user_role = "admin" if is_admin(message.from_user.id) else "user"
+        keyboard = get_main_keyboard(user_role)
+        
+        if work_log_id:
+            await message.answer(
+                f"✅ Роботу додано!\n\n"
+                f"📂 Категорія: {category_name}\n"
+                f"📝 Заголовок: {data['title']}\n"
+                f"📄 Опис: {data['description']}\n"
+                f"⏱️ Час: {data['time_spent']} год.\n"
+                f"🚗 Кілометраж: {data['distance']} км\n"
+                f"📸 Фото: не додано\n\n"
+                f"Оберіть наступну дію:",
+                reply_markup=keyboard
+            )
+        else:
+            await message.answer(
+                "❌ Помилка при збереженні. Спробуйте ще раз.",
+                reply_markup=keyboard
+            )
+        
+        await state.clear()
+
     # Обробник кнопки "Нотатки"
     @dp.message(F.text == "📋 Нотатки")
-    async def notes_menu(message: types.Message):
+    async def notes_menu(message: types.Message, state: FSMContext):
+        await state.clear()  # Очищаємо стан при вході в меню нотаток
         keyboard = get_notes_keyboard()
         await message.answer("📋 Меню нотаток:", reply_markup=keyboard)
 
@@ -352,29 +357,66 @@ def register_handlers(dp):
 
     # Обробник кнопки "Головне меню"
     @dp.message(F.text == "🔙 Головне меню")
-    async def back_to_main(message: types.Message):
+    async def back_to_main(message: types.Message, state: FSMContext):
+        await state.clear()
         user_role = "admin" if is_admin(message.from_user.id) else "user"
         keyboard = get_main_keyboard(user_role)
         await message.answer("Головне меню:", reply_markup=keyboard)
 
-    # Обробники для нотаток
+    # === ОБРОБНИКИ ДЛЯ НОТАТОК ===
+    
     @dp.message(F.text == "➕ Додати нотатку")
-    async def add_note(message: types.Message, state: FSMContext):
-        await message.answer("Введіть текст нотатки:")
+    async def add_note_start(message: types.Message, state: FSMContext):
+        await message.answer(
+            "📝 Введіть текст нотатки:\n"
+            "(Ви також можете надіслати голосове повідомлення)"
+        )
         await state.set_state(Note.waiting_for_text)
 
-    @dp.message(Note.waiting_for_text)
+    @dp.message(Note.waiting_for_text, F.text)
     async def process_note_text(message: types.Message, state: FSMContext):
         await state.update_data(note_text=message.text)
         keyboard = get_note_actions_keyboard()
         await message.answer(
-            "✅ Текст нотатки збережено в пам'яті.\n"
+            "✅ Текст нотатки збережено.\n"
             "Оберіть дію:",
             reply_markup=keyboard
         )
         await state.set_state(Note.waiting_for_action)
 
-    # Обробник кнопки "Прикріпити до роботи"
+    @dp.message(Note.waiting_for_text, F.voice)
+    async def process_note_voice(message: types.Message, state: FSMContext):
+        # Зберігаємо голосове повідомлення як нотатку
+        user = db.get_user(message.from_user.id)
+        voice = message.voice
+        
+        # Створюємо нотатку з текстом "Голосова нотатка"
+        note_id = db.add_note(
+            user_id=user['id'],
+            text="🎤 Голосова нотатка"
+        )
+        
+        if note_id:
+            file_path = await save_voice_locally(voice.file_id, note_id)
+            db.add_media_file(
+                note_id=note_id,
+                file_type='voice',
+                file_id=voice.file_id,
+                file_path=file_path
+            )
+            
+            user_role = "admin" if is_admin(message.from_user.id) else "user"
+            keyboard = get_main_keyboard(user_role)
+            
+            await message.answer(
+                f"✅ Голосову нотатку збережено!",
+                reply_markup=keyboard
+            )
+        else:
+            await message.answer("❌ Помилка при збереженні голосової нотатки.")
+        
+        await state.clear()
+
     @dp.message(Note.waiting_for_action, F.text == "🔗 Прикріпити до роботи")
     async def attach_note_to_work(message: types.Message, state: FSMContext):
         user = db.get_user(message.from_user.id)
@@ -382,16 +424,28 @@ def register_handlers(dp):
             works = db.get_user_works(user['id'], limit=10)
             if works:
                 keyboard = get_works_for_attach_keyboard(works)
-                await message.answer("Оберіть роботу для прикріплення:", reply_markup=keyboard)
+                await message.answer(
+                    "Оберіть роботу для прикріплення:",
+                    reply_markup=keyboard
+                )
                 await state.set_state(Note.waiting_for_work_attach)
             else:
-                await message.answer("У вас ще немає робіт для прикріплення.")
+                await message.answer(
+                    "❌ У вас ще немає робіт для прикріплення.\n"
+                    "Спочатку додайте роботу."
+                )
 
-    # Обробник вибору роботи для прикріплення
     @dp.callback_query(Note.waiting_for_work_attach, lambda c: c.data.startswith('attach_work_'))
     async def process_attach_work(callback: types.CallbackQuery, state: FSMContext):
         work_id = int(callback.data.split('_')[2])
         data = await state.get_data()
+        
+        # Перевіряємо чи є текст нотатки
+        if 'note_text' not in data:
+            await callback.message.answer("❌ Текст нотатки не знайдено. Спробуйте ще раз.")
+            await state.clear()
+            await callback.answer()
+            return
         
         # Зберігаємо нотатку з прив'язкою до роботи
         user = db.get_user(callback.from_user.id)
@@ -401,75 +455,75 @@ def register_handlers(dp):
             work_log_id=work_id
         )
         
-        user_role = "admin" if is_admin(callback.from_user.id) else "user"
-        keyboard = get_main_keyboard(user_role)
-        
         if note_id:
+            user_role = "admin" if is_admin(callback.from_user.id) else "user"
+            keyboard = get_main_keyboard(user_role)
+            
             await callback.message.answer(
-                f"✅ Нотатку збережено та прикріплено до роботи #{work_id}!",
+                f"✅ Нотатку успішно прикріплено до роботи!",
                 reply_markup=keyboard
             )
         else:
-            await callback.message.answer(
-                "❌ Помилка при збереженні нотатки.",
-                reply_markup=keyboard
-            )
+            await callback.message.answer("❌ Помилка при збереженні нотатки.")
         
         await state.clear()
         await callback.answer()
 
-    # Обробник кнопки "Додати голосове"
     @dp.message(Note.waiting_for_action, F.text == "🎤 Додати голосове")
     async def add_voice_to_note(message: types.Message, state: FSMContext):
-        await message.answer("Надішліть голосове повідомлення:")
+        await message.answer(
+            "🎤 Надішліть голосове повідомлення для цієї нотатки:"
+        )
         await state.set_state(Note.waiting_for_voice)
 
-    # Обробник голосового повідомлення для нотатки
     @dp.message(Note.waiting_for_voice, F.voice)
-    async def process_voice_note(message: types.Message, state: FSMContext):
+    async def process_voice_for_note(message: types.Message, state: FSMContext):
         data = await state.get_data()
+        
+        if 'note_text' not in data:
+            await message.answer("❌ Текст нотатки не знайдено. Почніть спочатку.")
+            await state.clear()
+            return
         
         user = db.get_user(message.from_user.id)
         voice = message.voice
-        voice_id = voice.file_id
         
-        # Зберігаємо нотатку
+        # Зберігаємо нотатку з текстом
         note_id = db.add_note(
             user_id=user['id'],
-            text=data.get('note_text', ''),
-            work_log_id=data.get('work_log_id')
+            text=data['note_text']
         )
         
-        # Зберігаємо голосове
         if note_id:
-            file_path = await save_voice_locally(voice_id, note_id)
+            # Зберігаємо голосове повідомлення
+            file_path = await save_voice_locally(voice.file_id, note_id)
             db.add_media_file(
                 note_id=note_id,
                 file_type='voice',
-                file_id=voice_id,
+                file_id=voice.file_id,
                 file_path=file_path
             )
-        
-        user_role = "admin" if is_admin(message.from_user.id) else "user"
-        keyboard = get_main_keyboard(user_role)
-        
-        if note_id:
+            
+            user_role = "admin" if is_admin(message.from_user.id) else "user"
+            keyboard = get_main_keyboard(user_role)
+            
             await message.answer(
                 f"✅ Нотатку з голосовим повідомленням збережено!",
                 reply_markup=keyboard
             )
         else:
-            await message.answer(
-                "❌ Помилка при збереженні.",
-                reply_markup=keyboard
-            )
+            await message.answer("❌ Помилка при збереженні нотатки.")
         
         await state.clear()
 
-    # Обробник кнопки "Зберегти нотатку"
     @dp.message(Note.waiting_for_action, F.text == "💾 Зберегти нотатку")
     async def save_note_only(message: types.Message, state: FSMContext):
         data = await state.get_data()
+        
+        if 'note_text' not in data:
+            await message.answer("❌ Текст нотатки не знайдено. Почніть спочатку.")
+            await state.clear()
+            return
         
         user = db.get_user(message.from_user.id)
         note_id = db.add_note(
@@ -487,15 +541,14 @@ def register_handlers(dp):
             )
         else:
             await message.answer(
-                "❌ Помилка при збереженні.",
+                "❌ Помилка при збереженні нотатки.",
                 reply_markup=keyboard
             )
         
         await state.clear()
 
-    # Обробник кнопки "Назад" в нотатках
     @dp.message(Note.waiting_for_action, F.text == "🔙 Назад")
-    async def back_to_notes(message: types.Message, state: FSMContext):
+    async def back_to_notes_from_action(message: types.Message, state: FSMContext):
         keyboard = get_notes_keyboard()
         await message.answer("📋 Меню нотаток:", reply_markup=keyboard)
         await state.clear()
@@ -504,7 +557,7 @@ def register_handlers(dp):
     @dp.callback_query(lambda c: c.data == "cancel_attach")
     async def cancel_attach(callback: types.CallbackQuery, state: FSMContext):
         keyboard = get_note_actions_keyboard()
-        await callback.message.answer("Прикріплення скасовано.", reply_markup=keyboard)
+        await callback.message.answer("❌ Прикріплення скасовано.", reply_markup=keyboard)
         await state.set_state(Note.waiting_for_action)
         await callback.answer()
 
@@ -516,56 +569,109 @@ def register_handlers(dp):
             notes = db.get_user_notes(user['id'])
             if notes:
                 response = "📖 Ваші нотатки:\n\n"
-                for note in notes[:10]:
-                    response += f"📝 {note['text'][:50] if note['text'] else 'Голосова нотатка'}\n"
+                for i, note in enumerate(notes[:10], 1):
+                    # Отримуємо медіа для нотатки
+                    media = db.get_note_media(note['id'])
+                    has_voice = any(m['file_type'] == 'voice' for m in media) if media else False
+                    
+                    response += f"{i}. "
+                    if note['text']:
+                        response += f"📝 {note['text'][:50]}"
+                    elif has_voice:
+                        response += "🎤 Голосова нотатка"
+                    else:
+                        response += "📝 (пуста нотатка)"
+                    
                     if note['work_title']:
-                        response += f"🔗 Прикріплена до: {note['work_title'][:30]}\n"
-                    response += f"📅 {note['created_at'][:10]}\n"
-                    response += "➖➖➖➖➖➖➖\n"
-                await message.answer(response)
+                        response += f"\n   🔗 Прикріплена до: {note['work_title'][:30]}"
+                    response += f"\n   📅 {note['created_at'][:10]}\n\n"
+                
+                # Додаємо кнопку для повернення
+                keyboard = get_notes_keyboard()
+                await message.answer(response, reply_markup=keyboard)
             else:
-                await message.answer("У вас ще немає нотаток.")
+                keyboard = get_notes_keyboard()
+                await message.answer(
+                    "📭 У вас ще немає нотаток.",
+                    reply_markup=keyboard
+                )
 
-    # Обробники для акаунта
+    # Обробник редагування профілю
+    @dp.message(F.text == "✏️ Редагувати профіль")
+    async def edit_profile(message: types.Message, state: FSMContext):
+        await message.answer(
+            "✏️ Редагування профілю.\n"
+            "Введіть нове ПІБ (або надішліть /skip щоб пропустити):"
+        )
+        await state.set_state(Registration.waiting_for_full_name)
+
+    # Обробники для статистики
     @dp.message(F.text == "📊 Моя статистика")
     async def my_statistics(message: types.Message):
-        await message.answer("📊 Ваша статистика буде тут")
+        user = db.get_user(message.from_user.id)
+        if user:
+            works = db.get_user_works(user['id'], limit=100)
+            if works:
+                total_works = len(works)
+                total_time = sum(w['time_spent'] for w in works)
+                total_distance = sum(w['distance_km'] for w in works)
+                
+                await message.answer(
+                    f"📊 Ваша статистика:\n\n"
+                    f"📝 Всього робіт: {total_works}\n"
+                    f"⏱️ Загальний час: {total_time:.1f} год.\n"
+                    f"🚗 Загальний кілометраж: {total_distance:.1f} км\n"
+                    f"📅 Середній час на роботу: {total_time/total_works:.1f} год."
+                )
+            else:
+                await message.answer("📭 У вас ще немає записів для статистики.")
 
     @dp.message(F.text == "📝 Мої записи")
     async def my_records(message: types.Message):
         user = db.get_user(message.from_user.id)
         if user:
-            works = db.get_user_works(user['id'])
+            works = db.get_user_works(user['id'], limit=10)
             if works:
                 response = "📝 Ваші останні записи:\n\n"
-                for work in works[:5]:
-                    response += f"📌 {work['title']}\n"
-                    response += f"📂 {work['category_name']}\n"
-                    response += f"⏱️ {work['time_spent']} год.\n"
-                    response += f"📅 {work['created_at'][:10]}\n"
-                    response += "➖➖➖➖➖➖➖\n"
-                await message.answer(response)
+                for i, work in enumerate(works, 1):
+                    response += f"{i}. 📌 {work['title']}\n"
+                    response += f"   📂 {work['category_name']}\n"
+                    response += f"   ⏱️ {work['time_spent']} год.\n"
+                    response += f"   📅 {work['created_at'][:10]}\n\n"
+                
+                keyboard = get_account_keyboard()
+                await message.answer(response, reply_markup=keyboard)
             else:
-                await message.answer("У вас ще немає записів.")
-        else:
-            await message.answer("Користувача не знайдено.")
-
-    @dp.message(F.text == "✏️ Редагувати профіль")
-    async def edit_profile(message: types.Message, state: FSMContext):
-        await message.answer("Введіть нове ПІБ:")
-        await state.set_state(Registration.waiting_for_full_name)
+                keyboard = get_account_keyboard()
+                await message.answer(
+                    "📭 У вас ще немає записів.",
+                    reply_markup=keyboard
+                )
 
     # Обробники для адміністрування
     @dp.message(F.text == "📂 Категорії робіт")
     async def manage_categories(message: types.Message):
         if is_admin(message.from_user.id):
             keyboard = get_category_management_keyboard()
-            await message.answer("Управління категоріями:", reply_markup=keyboard)
+            await message.answer("📂 Управління категоріями:", reply_markup=keyboard)
 
     @dp.message(F.text == "👥 Користувачі")
     async def manage_users(message: types.Message):
         if is_admin(message.from_user.id):
             await message.answer("👥 Список користувачів буде тут")
+
+    @dp.message(F.text == "📊 Загальна статистика")
+    async def admin_statistics(message: types.Message):
+        if is_admin(message.from_user.id):
+            await message.answer("📊 Загальна статистика буде тут")
+
+    # Обробник для будь-яких інших повідомлень в стані очікування тексту нотатки
+    @dp.message(Note.waiting_for_text)
+    async def handle_unknown_in_note_state(message: types.Message, state: FSMContext):
+        await message.answer(
+            "❌ Будь ласка, надішліть текст нотатки або голосове повідомлення.\n"
+            "Або натисніть '🔙 Назад' для виходу."
+        )
     
     _handlers_registered = True
     print("✅ Обробники зареєстровані")

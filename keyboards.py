@@ -64,9 +64,13 @@ def get_works_for_attach_keyboard(works):
     builder = InlineKeyboardBuilder()
     
     for work in works:
+        # Перевіряємо чи є ключі в словнику
+        work_id = work['id'] if isinstance(work, dict) else work[0]
+        work_title = work['title'] if isinstance(work, dict) else work[3]
+        
         builder.add(InlineKeyboardButton(
-            text=f"📌 {work['title'][:30]}",
-            callback_data=f"attach_work_{work['id']}"
+            text=f"📌 {work_title[:30]}",
+            callback_data=f"attach_work_{work_id}"
         ))
     
     builder.add(InlineKeyboardButton(
@@ -93,9 +97,13 @@ def get_categories_keyboard(categories):
     builder = InlineKeyboardBuilder()
     
     for category in categories:
+        # Перевіряємо чи є ключі в словнику
+        category_id = category['id'] if isinstance(category, dict) else category[0]
+        category_name = category['name'] if isinstance(category, dict) else category[1]
+        
         builder.add(InlineKeyboardButton(
-            text=category['name'],
-            callback_data=f"category_{category['id']}"
+            text=category_name,
+            callback_data=f"category_{category_id}"
         ))
     
     builder.adjust(2)
