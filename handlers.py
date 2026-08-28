@@ -57,17 +57,24 @@ async def save_photo_locally(file_id: str, work_log_id: int) -> str:
         print(f"Помилка при збереженні фото: {e}")
         return None
 
-# Функція для форматування запису роботи
+# Функція для форматування запису роботи (розширена)
 def format_work(work, index=None):
-    """Форматує запис роботи для відображення"""
+    """Форматує запис роботи для відображення з усією доступною інформацією"""
     response = ""
     if index is not None:
         response += f"{index}. "
     
     response += f"📌 {work['title']}\n"
-    response += f"   📂 {work['category_name']}\n"
-    response += f"   ⏱️ {work['time_spent']} год.\n"
-    response += f"   📅 {work['created_at'][:10]}"
+    response += f"📂 Категорія: {work['category_name']}\n"
+    response += f"📄 Опис: {work['description'] or 'Немає опису'}\n"
+    response += f"⏱️ Час: {work['time_spent']} год.\n"
+    response += f"🚗 Кілометраж: {work['distance_km']} км\n"
+    if work['rating']:
+        response += f"⭐ Рейтинг: {work['rating']}\n"
+    
+    # Дата виконання або дата створення
+    work_date = work['work_date'] or work['created_at']
+    response += f"📅 Дата: {work_date[:10] if work_date else 'Невідомо'}"
     
     return response
 
@@ -103,7 +110,7 @@ def register_handlers(dp):
             await message.answer("Введіть ваше ПІБ:")
             await state.set_state(Registration.waiting_for_full_name)
 
-    # Обробники реєстрації
+    # Обробники реєстрації (без змін)
     @dp.message(Registration.waiting_for_full_name)
     async def process_full_name(message: types.Message, state: FSMContext):
         await state.update_data(full_name=message.text)
@@ -148,7 +155,7 @@ def register_handlers(dp):
         
         await state.clear()
 
-    # Обробник кнопки "Додати роботу"
+    # Обробник кнопки "Додати роботу" (без змін)
     @dp.message(F.text == "📝 Додати роботу")
     async def add_work(message: types.Message, state: FSMContext):
         categories = db.get_categories()
@@ -159,7 +166,7 @@ def register_handlers(dp):
         else:
             await message.answer("Немає доступних категорій. Зверніться до адміністратора.")
 
-    # Обробник вибору категорії
+    # Обробник вибору категорії (без змін)
     @dp.callback_query(WorkLog.waiting_for_category, lambda c: c.data.startswith('category_'))
     async def process_category_selection(callback: types.CallbackQuery, state: FSMContext):
         category_id = int(callback.data.split('_')[1])
@@ -169,21 +176,21 @@ def register_handlers(dp):
         await state.set_state(WorkLog.waiting_for_title)
         await callback.answer()
 
-    # Обробник заголовка роботи
+    # Обробник заголовка роботи (без змін)
     @dp.message(WorkLog.waiting_for_title)
     async def process_work_title(message: types.Message, state: FSMContext):
         await state.update_data(title=message.text)
         await message.answer("Введіть опис роботи:")
         await state.set_state(WorkLog.waiting_for_description)
 
-    # Обробник опису роботи
+    # Обробник опису роботи (без змін)
     @dp.message(WorkLog.waiting_for_description)
     async def process_work_description(message: types.Message, state: FSMContext):
         await state.update_data(description=message.text)
         await message.answer("Введіть витрачений час в годинах (наприклад: 1.5):")
         await state.set_state(WorkLog.waiting_for_time)
 
-    # Обробник часу
+    # Обробник часу (без змін)
     @dp.message(WorkLog.waiting_for_time)
     async def process_work_time(message: types.Message, state: FSMContext):
         try:
@@ -198,7 +205,7 @@ def register_handlers(dp):
         except ValueError:
             await message.answer("Будь ласка, введіть число (наприклад: 1.5)!")
 
-    # Обробник кілометражу
+    # Обробник кілометражу (без змін)
     @dp.message(WorkLog.waiting_for_distance)
     async def process_work_distance(message: types.Message, state: FSMContext):
         try:
@@ -217,12 +224,12 @@ def register_handlers(dp):
         except ValueError:
             await message.answer("Будь ласка, введіть число!")
 
-    # Обробник пропуску фото
+    # Обробник пропуску фото (без змін)
     @dp.message(WorkLog.waiting_for_photo, F.text == "⏭️ Пропустити")
     async def skip_photo(message: types.Message, state: FSMContext):
         await save_work_without_photo(message, state)
 
-    # Обробник отримання фото
+    # Обробник отримання фото (без змін)
     @dp.message(WorkLog.waiting_for_photo, F.photo)
     async def process_photo(message: types.Message, state: FSMContext):
         data = await state.get_data()
@@ -357,7 +364,7 @@ def register_handlers(dp):
         await show_works_page(message, state, page=0)
 
     async def show_works_page(message: types.Message, state: FSMContext, page: int):
-        """Показує сторінку записів робіт"""
+        """Показує сторінку записів робіт з повною інформацією та фото"""
         data = await state.get_data()
         all_works = data.get('all_works', [])
         total_works = data.get('total_works', 0)
@@ -366,54 +373,57 @@ def register_handlers(dp):
             await message.answer("❌ Записи не знайдені.")
             return
         
-        # Обчислюємо індекси для поточної сторінки
         start_idx = page * ITEMS_PER_PAGE
         end_idx = min(start_idx + ITEMS_PER_PAGE, total_works)
-        
-        # Отримуємо записи для поточної сторінки
         page_works = all_works[start_idx:end_idx]
         
-        # Формуємо відповідь - показуємо кожен запис окремим повідомленням
+        # Надсилаємо кожен запис окремо
         for i, work in enumerate(page_works, start=start_idx + 1):
-            response = format_work(work, i)
+            # Формуємо текст з усією інформацією
+            text = format_work(work, i)
             
-            # Створюємо клавіатуру для запису
+            # Отримуємо медіа для цього запису
+            media_list = db.get_work_media(work['id'])
+            
+            if media_list:
+                # Беремо перший файл (передбачається, що це фото)
+                media = media_list[0]
+                file_id = media['file_id']
+                try:
+                    # Надсилаємо фото з підписом (текстом)
+                    await bot.send_photo(
+                        chat_id=message.chat.id,
+                        photo=file_id,
+                        caption=text,
+                        parse_mode='HTML'  # можна використовувати для форматування
+                    )
+                except Exception as e:
+                    print(f"Помилка надсилання фото для work {work['id']}: {e}")
+                    # Якщо фото не вдалося надіслати, надсилаємо просто текст
+                    await message.answer(text)
+            else:
+                # Якщо фото немає, надсилаємо тільки текст
+                await message.answer(text)
+        
+        # Додаємо навігаційні кнопки, якщо сторінок більше однієї
+        total_pages = (total_works + ITEMS_PER_PAGE - 1) // ITEMS_PER_PAGE
+        if total_pages > 1:
             builder = InlineKeyboardBuilder()
-            
-            # Додаємо кнопки пагінації тільки для останнього запису на сторінці
-            if i == end_idx:
-                # Кнопки навігації сторінок
-                total_pages = (total_works + ITEMS_PER_PAGE - 1) // ITEMS_PER_PAGE
-                
-                nav_row = []
-                if page > 0:
-                    nav_row.append(InlineKeyboardButton(
-                        text="◀️ Назад",
-                        callback_data=f"works_page_{page - 1}"
-                    ))
-                
-                nav_row.append(InlineKeyboardButton(
-                    text=f"{page + 1}/{total_pages}",
-                    callback_data="current_page_info"
-                ))
-                
-                if page < total_pages - 1:
-                    nav_row.append(InlineKeyboardButton(
-                        text="Вперед ▶️",
-                        callback_data=f"works_page_{page + 1}"
-                    ))
-                
-                if nav_row:
-                    builder.row(*nav_row)
-                
-                # Кнопка повернення
-                builder.add(InlineKeyboardButton(
-                    text="🔙 Повернутись",
-                    callback_data="works_back"
-                ))
-            
-            # Надсилаємо запис
-            await message.answer(response, reply_markup=builder.as_markup() if builder.buttons else None)
+            nav_row = []
+            if page > 0:
+                nav_row.append(InlineKeyboardButton(text="◀️ Назад", callback_data=f"works_page_{page - 1}"))
+            nav_row.append(InlineKeyboardButton(text=f"{page + 1}/{total_pages}", callback_data="current_page_info"))
+            if page < total_pages - 1:
+                nav_row.append(InlineKeyboardButton(text="Вперед ▶️", callback_data=f"works_page_{page + 1}"))
+            if nav_row:
+                builder.row(*nav_row)
+            builder.add(InlineKeyboardButton(text="🔙 Повернутись до меню", callback_data="works_back"))
+            await message.answer("📄 Навігація по записах:", reply_markup=builder.as_markup())
+        else:
+            # Якщо сторінка одна, просто кнопка повернення
+            builder = InlineKeyboardBuilder()
+            builder.add(InlineKeyboardButton(text="🔙 Повернутись до меню", callback_data="works_back"))
+            await message.answer("📄 Всі записи показано.", reply_markup=builder.as_markup())
 
     @dp.callback_query(lambda c: c.data.startswith('works_'))
     async def works_pagination_callback(callback: types.CallbackQuery, state: FSMContext):

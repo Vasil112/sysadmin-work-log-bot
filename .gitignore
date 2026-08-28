@@ -13,13 +13,10 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# Віртуальне середовище
 venv/
 env/
 
-# IDE
 .vscode/
 .idea/
 
-# Змінні середовища
 .env
